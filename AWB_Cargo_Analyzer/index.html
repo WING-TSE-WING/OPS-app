@@ -8,6 +8,9 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- SheetJS -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <!-- jsPDF & JSZip (用於解壓 ZIP、生成 PDF 與 ZIP 打包) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <!-- FontAwesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <style>
@@ -37,7 +40,6 @@
     </style>
 </head>
 <body class="text-slate-800 min-h-screen py-6 px-4 md:px-8">
-    <!-- 將 max-w-5xl 調整為自適應大寬度 max-w-[96%] xl:max-w-[1700px] -->
     <div class="w-full max-w-[96%] xl:max-w-[1700px] mx-auto space-y-6">
         
         <!-- Header -->
@@ -47,7 +49,7 @@
                     <i class="fa-solid fa-shield-halved"></i> 企業內部物流系統 - 雲端與離線雙用版
                 </div>
                 <h1 class="text-2xl font-bold text-slate-900 tracking-tight">AWB Cargo Analyzer Enterprise</h1>
-                <p class="text-xs text-slate-500 mt-1">寬螢幕滿版優化版：支援英文貨名即時點擊編輯、雙重屬性核對與雙模式匯出。</p>
+                <p class="text-xs text-slate-500 mt-1">寬螢幕滿版優化版：支援 ZIP 自動解壓 Excel、英文貨名編輯、AI風險過濾、Goodslist PDF 批量匯出。</p>
             </div>
             <div class="flex items-center gap-3">
                 <button onclick="downloadTemplates()" class="bg-slate-50 hover:bg-slate-100 text-slate-700 font-medium px-4 py-2.5 rounded-xl text-xs transition flex items-center gap-2 border border-slate-300 shadow-sm cursor-pointer">
@@ -66,13 +68,13 @@
                 <div>
                     <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 mb-3 flex items-center gap-2">
                         <span class="bg-blue-600 text-white w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px]">1</span>
-                        Packing List 檔案 (可批次多選)
+                        Packing List 檔案 (支援 Excel 多選或拖入 ZIP 壓縮檔)
                     </h2>
                     <div id="drop-zone-pl" class="border-2 border-dashed border-slate-300 rounded-xl p-6 text-center cursor-pointer hover:border-blue-500 transition bg-slate-50 flex flex-col items-center justify-center min-h-[130px]">
-                        <i class="fa-solid fa-files text-3xl text-emerald-600 mb-2"></i>
-                        <p class="text-xs font-medium text-slate-700">拖拉多個 Packing List 到這裡，或 <span class="text-blue-600 underline">點擊選檔</span></p>
-                        <p class="text-[11px] text-slate-400 mt-1">系統自動辨識提單號 (支援 ABC-12345678 格式)</p>
-                        <input type="file" id="file-pl" class="hidden" accept=".xlsx, .xls" multiple>
+                        <i class="fa-solid fa-file-zipper text-3xl text-emerald-600 mb-2"></i>
+                        <p class="text-xs font-medium text-slate-700">拖拉多個 Excel 或 <span class="text-emerald-700 font-bold">.zip 壓縮檔</span> 到這裡，或 <span class="text-blue-600 underline">點擊選檔</span></p>
+                        <p class="text-[11px] text-slate-400 mt-1">系統自動解壓 ZIP 並辨識提單號 (支援 ABC-12345678 格式)</p>
+                        <input type="file" id="file-pl" class="hidden" accept=".xlsx, .xls, .zip" multiple>
                     </div>
                 </div>
                 <div id="file-pl-info" class="mt-3 text-xs text-slate-700 font-medium hidden flex items-center gap-2 bg-emerald-50 p-3 rounded-xl border border-emerald-200">
@@ -127,7 +129,7 @@
         <div class="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 space-y-4">
             <h2 class="text-xs font-bold uppercase tracking-wider text-slate-500 flex items-center gap-2">
                 <span class="bg-blue-600 text-white w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px]">3</span>
-                貨物種類與 Top N 數量限制設定
+                貨物種類、AI風險過濾與 Top N 限制設定
             </h2>
             
             <div class="p-4 bg-slate-50 rounded-xl border border-slate-200">
@@ -137,15 +139,21 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-2 items-center">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 items-center">
                 <div class="flex items-center gap-3">
                     <label class="text-xs font-bold text-slate-700">海關編碼格式樣板：</label>
-                    <input type="text" id="hs-format-template" value="(HS CODE: {code})" class="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-60 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
+                    <input type="text" id="hs-format-template" value="(HS CODE: {code})" class="border border-slate-300 rounded-lg px-3 py-1.5 text-xs w-52 font-mono focus:outline-none focus:ring-2 focus:ring-blue-500 bg-white">
                 </div>
-                <div class="flex items-center gap-3 md:justify-end">
-                    <label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 transition">
+                <div class="flex items-center gap-3">
+                    <label class="flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer bg-slate-50 px-3 py-2 rounded-xl border border-slate-200 hover:bg-slate-100 transition w-full">
                         <input type="checkbox" id="chk-export-hs" checked class="w-4 h-4 rounded text-blue-600 focus:ring-blue-500">
-                        <span>匯出結果中包含 HS Code (海關編碼)</span>
+                        <span>匯出結果中包含 HS Code</span>
+                    </label>
+                </div>
+                <div class="flex items-center gap-3">
+                    <label class="flex items-center gap-2 text-xs font-bold text-rose-700 cursor-pointer bg-rose-50/50 px-3 py-2 rounded-xl border border-rose-200 hover:bg-rose-100/50 transition w-full" title="開啟時：即便AI標註為危險貨/敏貨/受管制貨物仍會匯出；關閉時：自動剔除非普貨品名">
+                        <input type="checkbox" id="chk-include-non-general" checked class="w-4 h-4 rounded text-rose-600 focus:ring-rose-500">
+                        <span>匯出 AI 核對非普貨貨名 (危險貨/敏貨/管制)</span>
                     </label>
                 </div>
             </div>
@@ -159,7 +167,7 @@
                         <span class="bg-blue-600 text-white w-5 h-5 rounded-full inline-flex items-center justify-center text-[10px]">4 & 5</span>
                         執行分析與檔案匯出
                     </h2>
-                    <p class="text-xs text-slate-400 mt-0.5">點擊「執行智慧分析」後可預覽結果，並可匯出 Result.xlsx 或選擇是否翻譯未對應商品</p>
+                    <p class="text-xs text-slate-400 mt-0.5">點擊「執行智慧分析」後可預覽結果，並可匯出 Result.xlsx、Goodslist PDF 或選擇是否翻譯未對應商品</p>
                 </div>
                 <div class="flex flex-wrap items-center gap-2.5 w-full xl:w-auto">
                     <button onclick="startAnalysis()" id="btn-analyze" disabled class="bg-blue-600 hover:bg-blue-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold px-4 py-2.5 rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed">
@@ -172,6 +180,10 @@
                     
                     <button onclick="exportUnmappedExcel(true)" id="btn-export-unmapped-translate" disabled class="bg-purple-600 hover:bg-purple-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold px-4 py-2.5 rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed" title="同步執行中譯英翻譯後再匯出">
                         <i class="fa-solid fa-language"></i> 匯出未對應商品及即時翻譯
+                    </button>
+
+                    <button onclick="exportGoodslistPDF()" id="btn-export-pdf" disabled class="bg-rose-600 hover:bg-rose-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold px-4 py-2.5 rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed" title="批量匯出每張提單對應的 Goodslist PDF 文件">
+                        <i class="fa-solid fa-file-pdf"></i> 匯出 Goodslist PDF (批量)
                     </button>
 
                     <button onclick="exportExcel()" id="btn-export" disabled class="bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-400 text-white font-semibold px-4 py-2.5 rounded-xl text-xs transition shadow-sm flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed">
@@ -313,11 +325,52 @@
             renderCategorySettings();
         });
 
-        setupDropZone('drop-zone-pl', 'file-pl', (files) => {
-            plFiles = Array.from(files);
+        // 支援處理拖拽或選取的 ZIP 檔案自動解壓
+        async function handlePLInputFiles(files) {
+            const progressContainer = document.getElementById('progress-container');
+            const fileList = Array.from(files);
+            let parsedPLFiles = [];
+
+            let hasZip = fileList.some(f => f.name.toLowerCase().endsWith('.zip'));
+            if (hasZip) {
+                progressContainer.classList.remove('hidden');
+                updateProgress(10, '檢測到 ZIP 壓縮檔，正在解壓縮讀取中...');
+            }
+
+            for (let file of fileList) {
+                if (file.name.toLowerCase().endsWith('.zip')) {
+                    try {
+                        const zip = await JSZip.loadAsync(file);
+                        for (let relativePath in zip.files) {
+                            const zipEntry = zip.files[relativePath];
+                            if (!zipEntry.dir && (relativePath.toLowerCase().endsWith('.xlsx') || relativePath.toLowerCase().endsWith('.xls'))) {
+                                const blob = await zipEntry.async('blob');
+                                const extractedFile = new File([blob], relativePath.split('/').pop(), { type: blob.type });
+                                parsedPLFiles.push(extractedFile);
+                            }
+                        }
+                    } catch (e) {
+                        alert(`解壓縮 ${file.name} 失敗，請確認 ZIP 檔是否損毀。`);
+                    }
+                } else if (file.name.toLowerCase().endsWith('.xlsx') || file.name.toLowerCase().endsWith('.xls')) {
+                    parsedPLFiles.push(file);
+                }
+            }
+
+            plFiles = parsedPLFiles;
             document.getElementById('file-pl-count').innerText = plFiles.length;
             document.getElementById('file-pl-info').classList.remove('hidden');
+
+            if (hasZip) {
+                updateProgress(100, `ZIP 解壓完成！共載入 ${plFiles.length} 個 Packing List`);
+                setTimeout(() => progressContainer.classList.add('hidden'), 1000);
+            }
+
             checkReady();
+        }
+
+        setupDropZone('drop-zone-pl', 'file-pl', (files) => {
+            handlePLInputFiles(files);
         }, true);
 
         setupDropZone('drop-zone-map', 'file-map', (files) => {
@@ -589,6 +642,7 @@
 
             document.getElementById('btn-analyze').setAttribute('disabled', 'true');
             document.getElementById('btn-export').setAttribute('disabled', 'true');
+            document.getElementById('btn-export-pdf').setAttribute('disabled', 'true');
             document.getElementById('btn-export-unmapped').setAttribute('disabled', 'true');
             document.getElementById('btn-export-unmapped-translate').setAttribute('disabled', 'true');
             document.getElementById('unmapped-count-badge').innerText = '0';
@@ -658,6 +712,7 @@
             progressContainer.classList.remove('hidden');
             document.getElementById('btn-analyze').setAttribute('disabled', 'true');
             document.getElementById('btn-export').setAttribute('disabled', 'true');
+            document.getElementById('btn-export-pdf').setAttribute('disabled', 'true');
             document.getElementById('btn-export-unmapped').setAttribute('disabled', 'true');
             document.getElementById('btn-export-unmapped-translate').setAttribute('disabled', 'true');
 
@@ -672,6 +727,7 @@
 
             const hsTemplate = document.getElementById('hs-format-template').value || '(HS CODE: {code})';
             const includeHs = document.getElementById('chk-export-hs').checked;
+            const includeNonGeneral = document.getElementById('chk-include-non-general').checked;
 
             try {
                 updateProgress(15, '正在建立 productMap 字典...');
@@ -812,16 +868,21 @@
 
                     let cargoItems = [];
                     for (let item of finalSelectedItems) {
-                        let finalEnglishName = item.standardName;
+                        let aiRiskCategory = aiClassifyCargo(item.rawChineseName);
                         
+                        // 當使用者選擇「不安裝/不匯出 AI 核對非普貨」時，直接過濾掉非普貨
+                        if (!includeNonGeneral && aiRiskCategory !== '普貨') {
+                            continue;
+                        }
+
+                        let finalEnglishName = item.standardName;
                         if (!item.isMapped && /[\u4e00-\u9fa5]/.test(item.standardName)) {
                             finalEnglishName = await translateChineseToEnglish(item.standardName);
                         }
 
                         let formattedHs = (includeHs && item.bestHsCode) ? hsTemplate.replace('{code}', item.bestHsCode) : '';
-                        
                         let excelAttr = item.excelCategory ? item.excelCategory : '未對應';
-                        let aiAttr = 'AI-' + aiClassifyCargo(item.rawChineseName);
+                        let aiAttr = 'AI-' + aiRiskCategory;
 
                         cargoItems.push({
                             id: Math.random().toString(36).substring(2, 9),
@@ -849,6 +910,7 @@
 
                 document.getElementById('btn-analyze').removeAttribute('disabled');
                 document.getElementById('btn-export').removeAttribute('disabled');
+                document.getElementById('btn-export-pdf').removeAttribute('disabled');
                 
                 const unmappedCount = unmappedItemsMap.size;
                 document.getElementById('unmapped-count-badge').innerText = unmappedCount;
@@ -985,6 +1047,96 @@
             }).catch(err => {
                 alert('複製失敗：' + err);
             });
+        }
+
+        // --- 批量匯出 Goodslist PDF 核心函數 ---
+        async function exportGoodslistPDF() {
+            if (!cachedResultRows || cachedResultRows.length === 0) {
+                alert('目前沒有可匯出的分析資料，請先執行分析！');
+                return;
+            }
+
+            const { jsPDF } = window.jspdf;
+            const progressContainer = document.getElementById('progress-container');
+            progressContainer.classList.remove('hidden');
+
+            const zip = cachedResultRows.length > 1 ? new JSZip() : null;
+
+            for (let i = 0; i < cachedResultRows.length; i++) {
+                const row = cachedResultRows[i];
+                const blNumber = row.blNumber;
+                
+                updateProgress(Math.floor(((i + 1) / cachedResultRows.length) * 90), `正在生成 Goodslist PDF (${i + 1}/${cachedResultRows.length}): ${blNumber}...`);
+                await sleep(20);
+
+                let rawNamesList = [];
+                if (row.categoryObjects && row.categoryObjects.length > 0) {
+                    row.categoryObjects.forEach(obj => {
+                        let cleanStr = obj.text.replace(/^[^:]+:\s*/, '').trim();
+                        if (cleanStr) rawNamesList.push(cleanStr);
+                    });
+                } else if (row.cargoItems && row.cargoItems.length > 0) {
+                    rawNamesList = row.cargoItems.map(item => item.text.replace(/\(HS CODE:.*?\)/g, '').trim());
+                }
+
+                const goodsListText = rawNamesList.join(', ');
+
+                const doc = new jsPDF({
+                    orientation: 'portrait',
+                    unit: 'mm',
+                    format: 'a4'
+                });
+
+                const marginLeft = 20;
+                const marginTop = 25;
+                const pageWidth = 210;
+                const maxLineWidth = pageWidth - (marginLeft * 2);
+
+                doc.setFont("Helvetica", "bold");
+                doc.setFontSize(14);
+                const titleText = `E-COMMERCE ${blNumber} GOODSLIST`;
+                doc.text(titleText, pageWidth / 2, marginTop, { align: 'center' });
+
+                doc.setFont("Helvetica", "normal");
+                doc.setFontSize(10);
+                
+                const splitLines = doc.splitTextToSize(goodsListText, maxLineWidth);
+                
+                let yPos = marginTop + 12;
+                const lineHeight = 6.5;
+
+                for (let line of splitLines) {
+                    if (yPos > 270) {
+                        doc.addPage();
+                        yPos = marginTop;
+                    }
+                    doc.text(line, marginLeft, yPos);
+                    yPos += lineHeight;
+                }
+
+                const pdfBlob = doc.output('blob');
+                const filename = `E-COMMERCE_${blNumber}_GOODSLIST.pdf`;
+
+                if (zip) {
+                    zip.file(filename, pdfBlob);
+                } else {
+                    doc.save(filename);
+                }
+            }
+
+            if (zip) {
+                updateProgress(95, '正在打包 ZIP 壓縮檔...');
+                const content = await zip.generateAsync({ type: "blob" });
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(content);
+                a.download = `Goodslist_PDFs_${new Date().toISOString().slice(0, 10)}.zip`;
+                a.click();
+            }
+
+            updateProgress(100, 'Goodslist PDF 匯出完成！');
+            setTimeout(() => {
+                progressContainer.classList.add('hidden');
+            }, 1000);
         }
 
         async function exportUnmappedExcel(shouldTranslate = false) {
