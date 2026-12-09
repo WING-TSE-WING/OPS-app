@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>提單號 OR 查詢條件生成器</title>
+    <!-- 引入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 引入 Google Fonts (Inter & Noto Sans TC) -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter', '"Noto Sans TC"', 'sans-serif'],
+                        mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Monaco', 'Consolas', 'monospace'],
+                    },
+                    colors: {
+                        brand: {
+                            50: '#eff6ff',
+                            100: '#dbeafe',
+                            500: '#3b82f6',
+                            600: '#2563eb',
+                            700: '#1d4ed8',
+                        }
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* 自訂捲軸樣式，提升桌面版視覺質感 */
+        textarea::-webkit-scrollbar {
+            width: 8px;
+            height: 8px;
+        }
+        textarea::-webkit-scrollbar-track {
+            background: #f1f5f9;
+            border-radius: 6px;
+        }
+        textarea::-webkit-scrollbar-thumb {
+            background: #cbd5e1;
+            border-radius: 6px;
+        }
+        textarea::-webkit-scrollbar-thumb:hover {
+            background: #94a3b8;
+        }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen flex flex-col antialiased selection:bg-brand-100 selection:text-brand-700">
+
+    <!-- 頂部導覽列 -->
+    <header class="bg-white border-b border-slate-200 shadow-sm sticky top-0 z-10">
+        <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between">
+            <div class="flex items-center space-x-3">
+                <div class="bg-brand-600 text-white p-2 rounded-lg shadow-sm">
+                    <!-- 航空物流/貨運圖示 -->
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20 7l-8-4-8 4m16 0l-8 4m8-4v10l-8 4m0-10L4 7m8 4v10M4 7v10l8 4" />
+                    </svg>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">提單號 OR 查詢條件生成器</h1>
+                    <p class="text-xs text-slate-500 hidden sm:block">專為物流、報關與貨運系統查詢設計的批次格式化工具</p>
+                </div>
+            </div>
+            <div class="flex items-center space-x-2">
+                <span class="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    <span class="w-1.5 h-1.5 rounded-full bg-emerald-500 mr-1.5 animate-pulse"></span>
+                    即時自動轉換
+                </span>
+            </div>
+        </div>
+    </header>
+
+    <!-- 主要工作區 -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6">
+        
+        <!-- 設定與選項控制列 -->
+        <section class="bg-white rounded-xl border border-slate-200 shadow-sm p-4 mb-6">
+            <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+                
+                <!-- 左側：資料清理開關 -->
+                <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
+                    <span class="text-xs font-semibold uppercase tracking-wider text-slate-400">資料處理選項：</span>
+                    
+                    <label class="inline-flex items-center cursor-pointer select-none group">
+                        <input type="checkbox" id="opt-dedupe" checked class="w-4 h-4 text-brand-600 bg-slate-100 border-slate-300 rounded focus:ring-brand-500 cursor-pointer">
+                        <span class="ml-2 text-sm font-medium text-slate-700 group-hover:text-slate-900">自動去除重複提單號</span>
+                    </label>
+
+                    <label class="inline-flex items-center cursor-pointer select-none group">
+                        <input type="checkbox" id="opt-trim" checked class="w-4 h-4 text-brand-600 bg-slate-100 border-slate-300 rounded focus:ring-brand-500 cursor-pointer">
+                        <span class="ml-2 text-sm font-medium text-slate-700 group-hover:text-slate-900">去除前後空白字元</span>
+                    </label>
+
+                    <label class="inline-flex items-center cursor-pointer select-none group" title="自動移除輸入資料中原本就帶有的單引號或雙引號，避免重複包覆">
+                        <input type="checkbox" id="opt-strip-quotes" checked class="w-4 h-4 text-brand-600 bg-slate-100 border-slate-300 rounded focus:ring-brand-500 cursor-pointer">
+                        <span class="ml-2 text-sm font-medium text-slate-700 group-hover:text-slate-900">清理原有引號</span>
+                    </label>
+                </div>
+
+                <!-- 右側：格式設定 (連接符號 & 引號類型) -->
+                <div class="flex flex-wrap items-center gap-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-slate-100">
+                    <div class="flex items-center space-x-2">
+                        <label for="opt-connector" class="text-sm font-medium text-slate-600">連接符號：</label>
+                        <select id="opt-connector" class="bg-slate-50 border border-slate-300 text-slate-800 text-sm rounded-lg focus:ring-brand-500 focus:border-brand-500 px-2.5 py-1.5 font-mono cursor-pointer">
+                            <option value="OR" selected>OR (無空格，預設)</option>
+                            <option value=" OR "> OR  (前後空格)</option>
+                            <option value=",">, (半形逗號)</option>
+                            <option value=", ">,  (逗號+空格)</option>
+                            <option value="custom">自訂分隔符...</option>
+                        </select>
+                        <input type="text" id="opt-custom-connector" placeholder="輸入連接詞" class="hidden w-28 bg-white border border-slate-300 text-slate-800 text-sm rounded-lg focus:ring-brand-500 focus:border-brand-500 px-2.5 py-1.5 font-mono">
+                    </div>
+
+                    <div class="flex items-center space-x-2">
+                        <label for="opt-quote" class="text-sm font-medium text-slate-600">引號：</label>
+                        <select id="opt-quote" class="bg-slate-50 border border-slate-300 text-slate-800 text-sm rounded-lg focus:ring-brand-500 focus:border-brand-500 px-2.5 py-1.5 font-mono cursor-pointer">
+                            <option value='"' selected>雙引號 ("")</option>
+                            <option value="'">單引號 ('')</option>
+                            <option value="">無引號</option>
+                        </select>
+                    </div>
+                </div>
+
+            </div>
+        </section>
+
+        <!-- 雙欄輸入與輸出主體 -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            
+            <!-- 左側：提單號輸入區 -->
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+                <!-- 卡片標頭與操作按鈕 -->
+                <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center space-x-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-brand-500"></span>
+                        <h2 class="font-semibold text-slate-800 text-sm sm:text-base">1. 貼上原始提單號 (不限項數)</h2>
+                    </div>
+                    <div class="flex items-center space-x-1.5">
+                        <button type="button" id="btn-paste" class="inline-flex items-center px-3 py-1.5 text-xs font-medium rounded-lg bg-brand-600 text-white hover:bg-brand-700 active:scale-95 transition shadow-sm cursor-pointer">
+                            <svg class="w-3.5 h-3.5 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2" />
+                            </svg>
+                            貼上並轉換
+                        </button>
+                        <button type="button" id="btn-sample" class="inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white text-slate-700 border border-slate-300 hover:bg-slate-50 active:scale-95 transition cursor-pointer">
+                            載入範例
+                        </button>
+                        <button type="button" id="btn-clear" class="inline-flex items-center px-2.5 py-1.5 text-xs font-medium rounded-lg bg-white text-rose-600 border border-slate-300 hover:bg-rose-50 hover:border-rose-200 active:scale-95 transition cursor-pointer">
+                            清空
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 文字輸入框 -->
+                <div class="p-4 flex-grow flex flex-col">
+                    <textarea 
+                        id="input-awb" 
+                        rows="12"
+                        class="w-full flex-grow min-h-[280px] lg:min-h-[380px] p-3.5 text-sm sm:text-base font-mono text-slate-800 bg-slate-50/50 border border-slate-300 rounded-lg focus:ring-2 focus:ring-brand-500 focus:border-brand-500 focus:bg-white transition resize-y leading-relaxed"
+                        placeholder="請在此直接貼上 (Ctrl+V / Cmd+V) 提單號...&#10;&#10;支援各種格式，例如：&#10;369-12295662&#10;999-99060592&#10;&#10;亦可直接從 Excel 欄位複製貼上，或使用空格、逗號、分號分隔。"
+                    ></textarea>
+                    <div class="mt-2.5 flex items-center justify-between text-xs text-slate-500">
+                        <span>支援換行、Excel 垂直貼上、逗號、分號、Tab 及空格自動分割</span>
+                        <span id="input-raw-count" class="font-mono">原始項目：0 筆</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右側：生成結果區 -->
+            <div class="bg-white rounded-xl border border-slate-200 shadow-sm flex flex-col overflow-hidden">
+                <!-- 卡片標頭與複製按鈕 -->
+                <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center space-x-2">
+                        <span class="w-2.5 h-2.5 rounded-full bg-emerald-500"></span>
+                        <h2 class="font-semibold text-slate-800 text-sm sm:text-base">2. 生成查詢條件結果</h2>
+                    </div>
+                    <button type="button" id="btn-copy" class="inline-flex items-center px-4 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 active:scale-95 transition shadow-sm cursor-pointer">
+                        <svg id="icon-copy" class="w-4 h-4 mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
+                        </svg>
+                        <svg id="icon-check" class="w-4 h-4 mr-1.5 hidden" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                        </svg>
+                        <span id="text-copy">一鍵複製結果</span>
+                    </button>
+                </div>
+
+                <!-- 統計數據橫幅 -->
+                <div class="grid grid-cols-3 divide-x divide-slate-200 bg-slate-50/70 border-b border-slate-200 text-center py-2.5">
+                    <div class="px-2">
+                        <div class="text-xs text-slate-500">有效提單號</div>
+                        <div id="stat-valid" class="text-lg font-bold text-brand-600 font-mono">0</div>
+                    </div>
+                    <div class="px-2">
+                        <div class="text-xs text-slate-500">已去除重複</div>
+                        <div id="stat-duplicates" class="text-lg font-bold text-amber-600 font-mono">0</div>
+                    </div>
+                    <div class="px-2">
+                        <div class="text-xs text-slate-500">總字元長度</div>
+                        <div id="stat-chars" class="text-lg font-bold text-slate-700 font-mono">0</div>
+                    </div>
+                </div>
+
+                <!-- 唯讀輸出文字框 -->
+                <div class="p-4 flex-grow flex flex-col">
+                    <textarea 
+                        id="output-result" 
+                        readonly 
+                        rows="12"
+                        class="w-full flex-grow min-h-[230px] lg:min-h-[325px] p-3.5 text-sm sm:text-base font-mono text-slate-900 bg-slate-100/80 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-emerald-500 resize-y break-all leading-relaxed select-all"
+                        placeholder='轉換後的結果將即時顯示於此，例如：&#10;"369-12295662"OR"999-99060592"'
+                    ></textarea>
+                    <div class="mt-2.5 flex items-center justify-between text-xs text-slate-500">
+                        <span>點擊輸出框可全選內容，或直接點擊上方綠色按鈕複製</span>
+                        <span id="preview-format-badge" class="font-mono bg-slate-200/70 text-slate-700 px-2 py-0.5 rounded">格式: "A"OR"B"</span>
+                    </div>
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- 頁尾資訊 -->
+    <footer class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-4 text-center text-xs text-slate-400">
+        所有資料皆於您的瀏覽器本機端即時處理，不會上傳至任何伺服器，確保客戶提單資料安全無虞。
+    </footer>
+
+    <!-- 浮動提示訊息 (Toast Notification) -->
+    <div id="toast" class="fixed bottom-5 right-5 z-50 transform translate-y-20 opacity-0 transition-all duration-300 pointer-events-none">
+        <div id="toast-inner" class="flex items-center space-x-2.5 px-4 py-3 rounded-xl shadow-lg bg-slate-900 text-white text-sm font-medium">
+            <span id="toast-icon"></span>
+            <span id="toast-message">訊息提示</span>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // 取得 DOM 元素
+            const inputAwb = document.getElementById('input-awb');
+            const outputResult = document.getElementById('output-result');
+            
+            // 選項控制項
+            const optDedupe = document.getElementById('opt-dedupe');
+            const optTrim = document.getElementById('opt-trim');
+            const optStripQuotes = document.getElementById('opt-strip-quotes');
+            const optConnector = document.getElementById('opt-connector');
+            const optCustomConnector = document.getElementById('opt-custom-connector');
+            const optQuote = document.getElementById('opt-quote');
+            
+            // 按鈕
+            const btnPaste = document.getElementById('btn-paste');
+            const btnSample = document.getElementById('btn-sample');
+            const btnClear = document.getElementById('btn-clear');
+            const btnCopy = document.getElementById('btn-copy');
+            
+            // 複製按鈕視覺回饋元件
+            const iconCopy = document.getElementById('icon-copy');
+            const iconCheck = document.getElementById('icon-check');
+            const textCopy = document.getElementById('text-copy');
+
+            // 統計顯示元素
+            const inputRawCount = document.getElementById('input-raw-count');
+            const statValid = document.getElementById('stat-valid');
+            const statDuplicates = document.getElementById('stat-duplicates');
+            const statChars = document.getElementById('stat-chars');
+            const previewFormatBadge = document.getElementById('preview-format-badge');
+
+            // Toast 元件
+            const toast = document.getElementById('toast');
+            const toastInner = document.getElementById('toast-inner');
+            const toastIcon = document.getElementById('toast-icon');
+            const toastMessage = document.getElementById('toast-message');
+            let toastTimer = null;
+
+            /**
+             * 顯示自訂非阻斷式提示訊息 (Toast)
+             */
+            function showToast(message, type = 'success') {
+                if (toastTimer) clearTimeout(toastTimer);
+
+                toastMessage.textContent = message;
+                if (type === 'success') {
+                    toastInner.className = 'flex items-center space-x-2.5 px-4 py-3 rounded-xl shadow-lg bg-slate-900 text-white text-sm font-medium border border-slate-700';
+                    toastIcon.innerHTML = `<svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7"/></svg>`;
+                } else if (type === 'warning') {
+                    toastInner.className = 'flex items-center space-x-2.5 px-4 py-3 rounded-xl shadow-lg bg-amber-900 text-amber-50 text-sm font-medium border border-amber-700';
+                    toastIcon.innerHTML = `<svg class="w-4 h-4 text-amber-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/></svg>`;
+                } else {
+                    toastInner.className = 'flex items-center space-x-2.5 px-4 py-3 rounded-xl shadow-lg bg-slate-800 text-white text-sm font-medium';
+                    toastIcon.innerHTML = `<svg class="w-4 h-4 text-brand-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>`;
+                }
+
+                toast.classList.remove('translate-y-20', 'opacity-0');
+                toastTimer = setTimeout(() => {
+                    toast.classList.add('translate-y-20', 'opacity-0');
+                }, 2600);
+            }
+
+            /**
+             * 核心解析與格式化邏輯
+             */
+            function processAWBs() {
+                const rawText = inputAwb.value;
+                
+                // 取得目前設定
+                const shouldDedupe = optDedupe.checked;
+                const shouldTrim = optTrim.checked;
+                const shouldStripQuotes = optStripQuotes.checked;
+                const quoteChar = optQuote.value;
+                const connector = optConnector.value === 'custom' 
+                    ? optCustomConnector.value 
+                    : optConnector.value;
+
+                // 更新格式徽章預覽
+                previewFormatBadge.textContent = `格式: ${quoteChar}A${quoteChar}${connector}${quoteChar}B${quoteChar}`;
+
+                if (!rawText || rawText.trim() === '') {
+                    outputResult.value = '';
+                    inputRawCount.textContent = '原始項目：0 筆';
+                    statValid.textContent = '0';
+                    statDuplicates.textContent = '0';
+                    statChars.textContent = '0';
+                    return;
+                }
+
+                // 支援換行(\r\n, \n)、逗號(,)、全形逗號(，)、分號(;)、全形分號(；)、Tab(\t)與空白字元分割
+                const tokens = rawText.split(/[\r\n,，;；\t\s]+/);
+
+                let validItems = [];
+                for (let token of tokens) {
+                    let item = shouldTrim ? token.trim() : token;
+                    
+                    // 若勾選清理原有引號，移除頭尾單引號或雙引號
+                    if (shouldStripQuotes && item.length > 0) {
+                        item = item.replace(/^["']+|["']+$/g, '');
+                        if (shouldTrim) item = item.trim();
+                    }
+
+                    // 過濾空字串
+                    if (item.length > 0) {
+                        validItems.push(item);
+                    }
+                }
+
+                const rawValidCount = validItems.length;
+                inputRawCount.textContent = `原始項目：${rawValidCount} 筆`;
+
+                // 處理去重
+                let finalItems = [];
+                let duplicateCount = 0;
+
+                if (shouldDedupe) {
+                    const seen = new Set();
+                    for (const item of validItems) {
+                        if (!seen.has(item)) {
+                            seen.add(item);
+                            finalItems.push(item);
+                        } else {
+                            duplicateCount++;
+                        }
+                    }
+                } else {
+                    finalItems = validItems;
+                }
+
+                // 組合輸出字串：例如 "369-12295662"OR"999-99060592"
+                const formattedString = finalItems
+                    .map(item => `${quoteChar}${item}${quoteChar}`)
+                    .join(connector);
+
+                outputResult.value = formattedString;
+
+                // 更新統計資訊
+                statValid.textContent = finalItems.length.toLocaleString();
+                statDuplicates.textContent = duplicateCount.toLocaleString();
+                statChars.textContent = formattedString.length.toLocaleString();
+            }
+
+            /**
+             * 複製到剪貼簿 (相容現代 Clipboard API 與 iframe execCommand)
+             */
+            async function copyToClipboard(text) {
+                if (!text) {
+                    showToast('目前沒有可複製的結果，請先輸入提單號！', 'warning');
+                    return false;
+                }
+
+                let success = false;
+                // 優先嘗試 Clipboard API
+                if (navigator.clipboard && window.isSecureContext) {
+                    try {
+                        await navigator.clipboard.writeText(text);
+                        success = true;
+                    } catch (err) {
+                        success = false;
+                    }
+                }
+
+                // 備援方案：使用 document.execCommand('copy') 確保在各類內嵌框架中皆能正常運作
+                if (!success) {
+                    try {
+                        outputResult.focus();
+                        outputResult.select();
+                        outputResult.setSelectionRange(0, 999999);
+                        success = document.execCommand('copy');
+                    } catch (err) {
+                        success = false;
+                    }
+                }
+
+                if (success) {
+                    // 按鈕視覺狀態回饋
+                    btnCopy.classList.remove('bg-emerald-600', 'hover:bg-emerald-700');
+                    btnCopy.classList.add('bg-slate-800', 'hover:bg-slate-900');
+                    iconCopy.classList.add('hidden');
+                    iconCheck.classList.remove('hidden');
+                    textCopy.textContent = '已複製！';
+
+                    showToast(`已成功複製 ${statValid.textContent} 筆提單號查詢條件！`, 'success');
+
+                    setTimeout(() => {
+                        btnCopy.classList.add('bg-emerald-600', 'hover:bg-emerald-700');
+                        btnCopy.classList.remove('bg-slate-800', 'hover:bg-slate-900');
+                        iconCopy.classList.remove('hidden');
+                        iconCheck.classList.add('hidden');
+                        textCopy.textContent = '一鍵複製結果';
+                    }, 2000);
+                } else {
+                    showToast('自動複製失敗，請手動全選並按 Ctrl+C 複製', 'warning');
+                }
+            }
+
+            // 綁定輸入與選項變更事件（即時自動轉換）
+            inputAwb.addEventListener('input', processAWBs);
+            inputAwb.addEventListener('paste', () => {
+                // 確保貼上動作完成後立即執行轉換
+                setTimeout(processAWBs, 10);
+            });
+
+            optDedupe.addEventListener('change', processAWBs);
+            optTrim.addEventListener('change', processAWBs);
+            optStripQuotes.addEventListener('change', processAWBs);
+            optQuote.addEventListener('change', processAWBs);
+
+            optConnector.addEventListener('change', () => {
+                if (optConnector.value === 'custom') {
+                    optCustomConnector.classList.remove('hidden');
+                    optCustomConnector.focus();
+                } else {
+                    optCustomConnector.classList.add('hidden');
+                }
+                processAWBs();
+            });
+
+            optCustomConnector.addEventListener('input', processAWBs);
+
+            // 按鈕：「貼上並轉換」
+            btnPaste.addEventListener('click', async () => {
+                try {
+                    if (navigator.clipboard && navigator.clipboard.readText) {
+                        const clipText = await navigator.clipboard.readText();
+                        if (clipText) {
+                            inputAwb.value = clipText;
+                            processAWBs();
+                            showToast('已從剪貼簿貼上並完成轉換！', 'success');
+                        } else {
+                            showToast('剪貼簿目前是空的', 'warning');
+                        }
+                    } else {
+                        inputAwb.focus();
+                        showToast('請直接在左側輸入框按 Ctrl+V (或長按貼上)', 'info');
+                    }
+                } catch (err) {
+                    // 若瀏覽器阻擋讀取剪貼簿權限，聚焦輸入框並引導使用者手動貼上
+                    inputAwb.focus();
+                    showToast('瀏覽器限制自動讀取剪貼簿，請直接按 Ctrl+V 貼上', 'info');
+                }
+            });
+
+            // 按鈕：「載入範例」
+            btnSample.addEventListener('click', () => {
+                inputAwb.value = "369-12295662\n999-99060592";
+                processAWBs();
+                showToast('已載入範例提單號', 'info');
+            });
+
+            // 按鈕：「清空」
+            btnClear.addEventListener('click', () => {
+                inputAwb.value = '';
+                processAWBs();
+                inputAwb.focus();
+                showToast('已清空所有內容', 'info');
+            });
+
+            // 按鈕：「一鍵複製結果」
+            btnCopy.addEventListener('click', () => {
+                copyToClipboard(outputResult.value);
+            });
+
+            // 點擊輸出框自動全選，方便手動複製
+            outputResult.addEventListener('click', () => {
+                if (outputResult.value) {
+                    outputResult.select();
+                }
+            });
+
+            // 初始化執行一次
+            processAWBs();
+        });
+    </script>
+</body>
+</html>
