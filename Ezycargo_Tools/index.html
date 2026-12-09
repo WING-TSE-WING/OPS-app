@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>EzyCargo 工具 Pro v14（完美修復 Block 網址格式）</title>
+<title>EzyCargo 工具 Pro v15（新增原生 MSG 拆解與修復 Block 網址格式）</title>
 <!-- 引入 JSZip 函式庫用於讀取與解壓 .zip 檔 -->
 <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
 <!-- 引入 Mammoth.js 用於讀取與解析 Word (.docx) 檔 -->
@@ -97,9 +97,9 @@
   <div class="card">
     <div class="row" style="margin-bottom:12px;">
       <div>
-        <h1>📦 EzyCargo 工具 Pro v14（完美修復 Block 網址格式）</h1>
+        <h1>📦 EzyCargo 工具 Pro v15（新增原生 MSG 拆解與修復 Block 網址格式）</h1>
         <p class="sub">
-          <b>🚀 智能解讀：</b>支援匯入 Word 檔 (DOCX)、<b>ZIP 壓縮檔</b>、EML/CSV，或直接將內文<b>「貼上 (Ctrl+V)」</b>自動分析。
+          <b>🚀 智能解讀：</b>支援匯入 Word 檔 (DOCX)、<b>Outlook 郵件 (MSG/EML)</b>、<b>ZIP 壓縮檔</b>、CSV，或直接將內文<b>「貼上 (Ctrl+V)」</b>自動分析。
         </p>
         <p class="sub">
           <b>🔍 批量過濾：</b>搜尋框支援多單號，搜尋時若有<b>找不到的提單號</b>將自動列出警告提示。
@@ -669,6 +669,15 @@ function handleZipFile(file) {
             processEmlOrRawText(res.value, displayName);
           });
         });
+      } else if (pathLower.endsWith('.msg')) {
+        zipEntry.async('arraybuffer').then(arrayBuffer => {
+          try {
+            const extractedText = extractTextFromMsgArrayBuffer(arrayBuffer);
+            processEmlOrRawText(extractedText, displayName);
+          } catch (err) {
+            console.error('解壓並解析 MSG 失敗:', relativePath, err);
+          }
+        });
       } else {
         zipEntry.async('string').then(rawText => {
           if (pathLower.endsWith('.csv')) {
@@ -697,9 +706,11 @@ function handleFiles(files){
       handleZipFile(f);
     } else if (lower.endsWith('.docx')) {
       handleDocxFile(f);
+    } else if (lower.endsWith('.msg')) {
+      handleMsgFile(f);
     } else if (lower.endsWith('.csv')) {
       handleCsvFile(f);
-    } else if (lower.endsWith('.eml') || lower.endsWith('.msg')) {
+    } else if (lower.endsWith('.eml')) {
       handleEmlFile(f);
     } else {
       sniffUnknownFile(f); 
@@ -812,6 +823,179 @@ function handleEmlFile(file){
   reader.onload = e => processEmlOrRawText(String(e.target.result || ''), file.name);
   reader.readAsText(file);
 }
+
+/* =============== Outlook .msg (OLE2 / CFB) 原生解析核心 =============== */
+function extractTextFromMsgArrayBuffer(arrayBuffer) {
+  const buf = new Uint8Array(arrayBuffer);
+  const view = new DataView(arrayBuffer);
+
+  // 檢查 OLE2 檔案標頭魔數 D0 CF 11 E0 A1 B1 1A E1
+  const sig = [0xD0, 0xCF, 0x11, 0xE0, 0xA1, 0xB1, 0x1A, 0xE1];
+  for (let i = 0; i < 8; i++) {
+    if (buf[i] !== sig[i]) {
+      return new TextDecoder('utf-8', { fatal: false }).decode(buf);
+    }
+  }
+
+  const sectorShift = view.getUint16(0x1E, true);
+  const miniSectorShift = view.getUint16(0x20, true);
+  const sectorSize = 1 << sectorShift;
+  const miniSectorSize = 1 << miniSectorShift;
+  const numFatSectors = view.getUint32(0x2C, true);
+  const firstDirSector = view.getUint32(0x30, true);
+  const miniCutoff = view.getUint32(0x38, true);
+  const firstMiniFatSector = view.getUint32(0x3C, true);
+  const firstDifatSector = view.getUint32(0x44, true);
+
+  // 讀取 DIFAT
+  const difat = [];
+  for (let i = 0; i < 109; i++) {
+    difat.push(view.getUint32(0x4C + i * 4, true));
+  }
+  let difatSec = firstDifatSector;
+  const visitedDifat = new Set();
+  while (difatSec < 0xFFFFFFFA && difatSec !== 0xFFFFFFFF && !visitedDifat.has(difatSec)) {
+    visitedDifat.add(difatSec);
+    const off = (difatSec + 1) * sectorSize;
+    if (off + sectorSize > buf.length) break;
+    const count = (sectorSize / 4) - 1;
+    for (let i = 0; i < count; i++) {
+      difat.push(view.getUint32(off + i * 4, true));
+    }
+    difatSec = view.getUint32(off + sectorSize - 4, true);
+  }
+
+  // 建立 FAT 表
+  const fat = [];
+  for (let i = 0; i < numFatSectors && i < difat.length; i++) {
+    const s = difat[i];
+    if (s < 0xFFFFFFFA) {
+      const off = (s + 1) * sectorSize;
+      if (off + sectorSize > buf.length) continue;
+      for (let j = 0; j < sectorSize / 4; j++) {
+        fat.push(view.getUint32(off + j * 4, true));
+      }
+    }
+  }
+
+  function readChain(startSec) {
+    const chunks = [];
+    let sec = startSec;
+    const visited = new Set();
+    while (sec < 0xFFFFFFFA && !visited.has(sec)) {
+      visited.add(sec);
+      const off = (sec + 1) * sectorSize;
+      if (off + sectorSize <= buf.length) {
+        chunks.push(buf.subarray(off, off + sectorSize));
+      }
+      sec = fat[sec];
+    }
+    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+    const out = new Uint8Array(totalLen);
+    let pos = 0;
+    for (const c of chunks) {
+      out.set(c, pos);
+      pos += c.length;
+    }
+    return out;
+  }
+
+  // 建立 MiniFAT 表
+  const minifat = [];
+  let mfSec = firstMiniFatSector;
+  const visitedMf = new Set();
+  while (mfSec < 0xFFFFFFFA && !visitedMf.has(mfSec)) {
+    visitedMf.add(mfSec);
+    const off = (mfSec + 1) * sectorSize;
+    if (off + sectorSize > buf.length) break;
+    for (let j = 0; j < sectorSize / 4; j++) {
+      minifat.push(view.getUint32(off + j * 4, true));
+    }
+    mfSec = fat[mfSec];
+  }
+
+  // 解析 Directory 目錄項
+  const dirBytes = readChain(firstDirSector);
+  const dirView = new DataView(dirBytes.buffer, dirBytes.byteOffset, dirBytes.byteLength);
+  const entries = [];
+  const utf16Decoder = new TextDecoder('utf-16le');
+
+  for (let off = 0; off + 128 <= dirBytes.length; off += 128) {
+    const nameLen = dirView.getUint16(off + 0x40, true);
+    if (nameLen < 2 || nameLen > 64) continue;
+    const name = utf16Decoder.decode(dirBytes.subarray(off, off + nameLen - 2));
+    const objType = dirBytes[off + 0x42];
+    const startSec = dirView.getUint32(off + 0x74, true);
+    const streamSize = dirView.getUint32(off + 0x78, true);
+    entries.push({ name, objType, startSec, streamSize });
+  }
+
+  const rootEntry = entries.find(e => e.objType === 5);
+  const miniStream = rootEntry ? readChain(rootEntry.startSec).subarray(0, rootEntry.streamSize) : new Uint8Array(0);
+
+  function readStream(entry) {
+    if (entry.streamSize < miniCutoff) {
+      const out = new Uint8Array(entry.streamSize);
+      let sec = entry.startSec;
+      let pos = 0;
+      const visited = new Set();
+      while (sec < 0xFFFFFFFA && pos < entry.streamSize && !visited.has(sec)) {
+        visited.add(sec);
+        const off = sec * miniSectorSize;
+        const take = Math.min(miniSectorSize, entry.streamSize - pos);
+        if (off + take <= miniStream.length) {
+          out.set(miniStream.subarray(off, off + take), pos);
+        }
+        pos += take;
+        sec = minifat[sec];
+      }
+      return out;
+    } else {
+      return readChain(entry.startSec).subarray(0, entry.streamSize);
+    }
+  }
+
+  // 依序提取主旨與內文屬性：
+  // 0037001F = Subject(UTF-16LE), 1000001F = Body(UTF-16LE), 1000001E = Body(ASCII), 1013001F = HTML(UTF-16LE)
+  const parts = [];
+  const subjEntry = entries.find(e => e.name === '__substg1.0_0037001F');
+  if (subjEntry && subjEntry.streamSize > 0) {
+    parts.push('Subject: ' + utf16Decoder.decode(readStream(subjEntry)));
+  }
+
+  const bodyW = entries.find(e => e.name === '__substg1.0_1000001F');
+  const bodyA = entries.find(e => e.name === '__substg1.0_1000001E');
+  const htmlW = entries.find(e => e.name === '__substg1.0_1013001F');
+
+  if (bodyW && bodyW.streamSize > 0) {
+    parts.push(utf16Decoder.decode(readStream(bodyW)));
+  } else if (bodyA && bodyA.streamSize > 0) {
+    parts.push(new TextDecoder('utf-8', { fatal: false }).decode(readStream(bodyA)));
+  } else if (htmlW && htmlW.streamSize > 0) {
+    parts.push(htmlToText(utf16Decoder.decode(readStream(htmlW))));
+  }
+
+  return parts.join('\n\n');
+}
+
+function handleMsgFile(file) {
+  const reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      const extractedText = extractTextFromMsgArrayBuffer(e.target.result);
+      if (!extractedText.trim()) {
+        toast(`⚠️ MSG 檔案 [${file.name}] 無法提取文字內容`);
+        return;
+      }
+      processEmlOrRawText(extractedText, file.name);
+    } catch (err) {
+      console.error('解析 MSG 檔失敗:', err);
+      toast(`❌ 解析 MSG 檔案 [${file.name}] 發生錯誤`);
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
 
 function handleCsvFile(file){
   const reader = new FileReader();
