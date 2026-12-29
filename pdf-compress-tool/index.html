@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="zh-Hant-HK"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>貨站 PDF 壓縮工具</title>
+<style>
+body{font-family:system-ui,"Microsoft JhengHei",sans-serif;margin:0;background:#f4f6f8;color:#17202a}
+main{max-width:760px;margin:auto;padding:20px}
+h1{font-size:28px;margin:8px 0} p{font-size:17px;line-height:1.55}
+#drop{border:3px dashed #5b7a99;border-radius:16px;background:#fff;padding:42px 18px;text-align:center;font-size:21px;cursor:pointer}
+#drop.over{background:#e3eef9}
+button{font-size:18px;padding:12px 18px;border:0;border-radius:10px;background:#1769aa;color:#fff;cursor:pointer;margin:8px 6px 8px 0}
+button:disabled{background:#9db3c4}
+.row{background:#fff;border-radius:12px;padding:14px 16px;margin:10px 0;font-size:17px;word-break:break-all}
+.small{font-size:15px;color:#4b5b6a}.ok{color:#137333;font-weight:700}.warn{color:#9a5b00;font-weight:700}
+</style></head><body><main>
+<h1>貨站 PDF 壓縮工具</h1>
+<p>拖入公司系統導出嘅 MAN／MAWB／HAWB PDF（可一次過多份），或者直接拖成個 ZIP 入嚟，工具會自動解開入面嘅 PDF 逐份壓。工具會將表格底圖嗰層大透明遮罩轉成黑白，文字保持向量、唔會模糊。所有處理只喺你部機瀏覽器，<b>唔會上傳</b>。</p>
+<div class="row"><b>解像度：</b><br>
+<label><input type="radio" name="scale" value="1" checked> 高（表格底圖 100%，掃描圖約 300dpi）</label><br>
+<label><input type="radio" name="scale" value="0.66"> 中（表格底圖 66%，掃描圖約 200dpi）</label><br>
+<label><input type="radio" name="scale" value="0.5"> 細（表格底圖 50%，掃描圖約 150dpi，放大睇較粗糙）</label>
+<div class="small">MAWB 一份約：高 69KB／中 49KB／細 40KB。文字係向量，唔受解像度影響。</div></div>
+<div id="drop">📄 拖 PDF／ZIP 嚟呢度<br><span class="small">或者撳呢度揀檔案（可揀多份，ZIP 會自動解開）</span></div>
+<input id="file" type="file" accept="application/pdf,.pdf,.zip,application/zip" multiple hidden>
+<div><button id="zip" disabled>⬇ 打包下載全部（ZIP）</button><button id="clear" disabled style="background:#8a4b00">🗑 清除全部</button></div>
+<div id="previewWrap" style="display:none"><div class="row"><b id="previewTitle"></b><br><iframe id="preview" style="width:100%;height:70vh;border:1px solid #bbb;border-radius:8px;background:#fff"></iframe></div></div>
+<div id="list"></div>
+<p class="small">如果某份壓唔到或者壓完反而大咗，會保留原檔並註明，唔會整爛檔案。建議用 Chrome／Edge 開。</p>
+</main>
+<script id="core">
+"use strict";
+const enc=new TextEncoder();
+function latin1(bytes){let s="";for(let i=0;i<bytes.length;i+=32768)s+=String.fromCharCode.apply(null,bytes.subarray(i,i+32768));return s}
+async function inflate(bytes){const ds=new DecompressionStream("deflate");const r=new Response(new Blob([bytes]).stream().pipeThrough(ds));return new Uint8Array(await r.arrayBuffer())}
+async function deflate(bytes){const cs=new CompressionStream("deflate");const r=new Response(new Blob([bytes]).stream().pipeThrough(cs));return new Uint8Array(await r.arrayBuffer())}
+function parseObjects(bytes){
+  const s=latin1(bytes),objs=new Map();let m;const re=/(\d+)\s+(\d+)\s+obj\b/g;
+  while((m=re.exec(s))){
+    const num=+m[1],start=m.index+m[0].length;
+    const streamIdx=s.indexOf("stream",start),endIdx=s.indexOf("endobj",start);
+    if(endIdx<0)break;
+    if(streamIdx>=0&&streamIdx<endIdx){
+      const dict=s.slice(start,streamIdx);
+      const lm=dict.match(/\/Length\s+(\d+)/);
+      let dataStart=streamIdx+6;
+      if(s[dataStart]==="\r"&&s[dataStart+1]==="\n")dataStart+=2;else if(s[dataStart]==="\n"||s[dataStart]==="\r")dataStart+=1;
+      const len=lm?+lm[1]:(s.indexOf("endstream",dataStart)-dataStart);
+      objs.set(num,{num,dict,stream:bytes.subarray(dataStart,dataStart+len)});
+      re.lastIndex=dataStart+len;
+    }else{
+      objs.set(num,{num,dict:s.slice(start,endIdx),stream:null});
+      re.lastIndex=endIdx+6;
+    }
+  }
+  return {objs,text:s};
+}
+function dictNum(dict,key){const m=dict.match(new RegExp("/"+key+"\\s+(\\d+)"));return m?+m[1]:null}
+async function compressPdf(input,scale){
+  scale=scale||1;
+  if(typeof DecompressionStream==="undefined"||typeof CompressionStream==="undefined")
+    return {bytes:input,changed:false,note:"呢個瀏覽器唔支援本機解壓，請用 Chrome／Edge"};
+  const {objs,text}=parseObjects(input);
+  if(!objs.size)return {bytes:input,changed:false,note:"讀唔到 PDF 結構，保留原檔"};
+  const drop=new Set();let changed=0;const notes=[];
+  // expand object streams (pdf-lib style files), drop xref stream objects
+  for(const obj of [...objs.values()]){
+    if(obj.stream&&/\/Type\s*\/ObjStm/.test(obj.dict)){
+      try{
+        const raw=await inflate(obj.stream);
+        const first=dictNum(obj.dict,"First"),header=latin1(raw.subarray(0,first)).trim().split(/\s+/);
+        for(let i=0;i+1<header.length;i+=2){
+          const onum=+header[i],off=+header[i+1];
+          const end=i+3<header.length?+header[i+3]:raw.length-first;
+          if(!objs.has(onum))objs.set(onum,{num:onum,dict:latin1(raw.subarray(first+off,first+end)),stream:null});
+        }
+        drop.add(obj.num);
+      }catch(e){}
+    }
+    if(obj.stream&&/\/Type\s*\/XRef/.test(obj.dict))drop.add(obj.num);
+  }
+  for(const obj of [...objs.values()]){
+    if(!obj.stream)continue;
+    const sm=obj.dict.match(/\/SMask\s+(\d+)\s+\d+\s+R/);
+    if(!sm||!/\/Subtype\s*\/Image/.test(obj.dict)||!/\/BitsPerComponent\s+8/.test(obj.dict)||!/FlateDecode/.test(obj.dict))continue;
+    const mask=objs.get(+sm[1]);if(!mask||!mask.stream)continue;
+    const w=dictNum(obj.dict,"Width"),h=dictNum(obj.dict,"Height");
+    const mw=dictNum(mask.dict,"Width"),mh=dictNum(mask.dict,"Height");
+    if(!w||!h||w!==mw||h!==mh||w*h<200000)continue;
+    const isRGB=/DeviceRGB/.test(obj.dict),isGray=/DeviceGray/.test(obj.dict);
+    if(!isRGB&&!isGray)continue;
+    let pix,alpha;
+    try{pix=await inflate(obj.stream);alpha=await inflate(mask.stream)}catch(e){continue}
+    const comp=isRGB?3:1;
+    if(pix.length<w*h*comp||alpha.length<w*h)continue;
+    const w2=Math.max(1,Math.round(w*scale)),h2=Math.max(1,Math.round(h*scale));
+    const rowBytes=Math.ceil(w2/8),packed=new Uint8Array(rowBytes*h2);
+    for(let y=0;y<h2;y++){
+      const y0=Math.floor(y/scale),y1=Math.min(h,Math.max(y0+1,Math.floor((y+1)/scale)));
+      for(let x=0;x<w2;x++){
+        const x0=Math.floor(x/scale),x1=Math.min(w,Math.max(x0+1,Math.floor((x+1)/scale)));
+        let sum=0,n=0;
+        for(let yy=y0;yy<y1;yy++)for(let xx=x0;xx<x1;xx++){
+          const i=yy*w+xx,a=alpha[i]/255;let lum;
+          if(isRGB){const j=i*3;lum=0.299*pix[j]+0.587*pix[j+1]+0.114*pix[j+2]}
+          else lum=pix[i];
+          sum+=lum*a+255*(1-a);n++; // composite over white, box average
+        }
+        if(sum/n>=128)packed[y*rowBytes+(x>>3)]|=0x80>>(x&7); // 1=white,0=black
+      }
+    }
+    const compBytes=await deflate(packed);
+    obj.dict=`<< /BitsPerComponent 1 /ColorSpace /DeviceGray /Filter /FlateDecode /Height ${h2} /Length ${compBytes.length} /Subtype /Image /Type /XObject /Width ${w2} >>`;
+    obj.stream=compBytes;drop.add(mask.num);changed++;
+  }
+  if(changed)notes.push(`去除大遮罩 ${changed} 層`);
+  // large JPEG scan/photo images: downscale (600dpi source assumed)
+  const jpegFactor=scale>=1?0.5:scale>=0.66?1/3:0.25;
+  let jpegChanged=0;
+  if(typeof createImageBitmap!=="undefined"&&typeof document!=="undefined"){
+    for(const obj of [...objs.values()]){
+      if(!obj.stream||drop.has(obj.num))continue;
+      if(!/\/Subtype\s*\/Image/.test(obj.dict)||!/DCTDecode/.test(obj.dict))continue;
+      const w=dictNum(obj.dict,"Width"),h=dictNum(obj.dict,"Height");
+      if(!w||!h||w<800)continue;
+      try{
+        const bmp=await createImageBitmap(new Blob([obj.stream],{type:"image/jpeg"}));
+        const w2=Math.max(1,Math.round(w*jpegFactor)),h2=Math.max(1,Math.round(h*jpegFactor));
+        const canvas=document.createElement("canvas");canvas.width=w2;canvas.height=h2;
+        const ctx=canvas.getContext("2d");ctx.fillStyle="#fff";ctx.fillRect(0,0,w2,h2);
+        ctx.drawImage(bmp,0,0,w2,h2);bmp.close();
+        const blob=await new Promise(r=>canvas.toBlob(r,"image/jpeg",0.82));
+        if(!blob)continue;
+        const data=new Uint8Array(await blob.arrayBuffer());
+        if(data.length>=obj.stream.length)continue;
+        obj.dict=obj.dict.replace(/\/Width\s+\d+/,"/Width "+w2).replace(/\/Height\s+\d+/,"/Height "+h2).replace(/\/Length\s+\d+/,"/Length "+data.length);
+        obj.stream=data;jpegChanged++;changed++;
+      }catch(e){}
+    }
+  }
+  if(jpegChanged)notes.push(`掃描圖降解像度 ${jpegChanged} 張`);
+  // outlined-text path coordinates: round to 2dp and recompress
+  let pathChanged=0;
+  for(const obj of [...objs.values()]){
+    if(!obj.stream||drop.has(obj.num))continue;
+    if(!/FlateDecode/.test(obj.dict)||/\/Subtype/.test(obj.dict)||/\/Type\s*\/(ObjStm|XRef)/.test(obj.dict))continue;
+    let raw;try{raw=await inflate(obj.stream)}catch(e){continue}
+    if(raw.length<20000)continue;
+    const t=latin1(raw);
+    if(!/[mlc]\s/.test(t))continue;
+    const shrunk=t.replace(/-?\d+\.\d+/g,m=>{
+      const v=Math.round(parseFloat(m)*100)/100;
+      let out=v.toFixed(2).replace(/0+$/,"").replace(/\.$/,"");
+      return out==="-0"||out===""?"0":out;
+    });
+    const data=await deflate(enc.encode(shrunk));
+    if(data.length<obj.stream.length){
+      obj.dict=obj.dict.replace(/\/Length\s+\d+/,"/Length "+data.length);
+      obj.stream=data;pathChanged++;changed++;
+    }
+  }
+  if(pathChanged)notes.push("精簡線條座標");
+  if(!changed)return {bytes:input,changed:false,note:"搵唔到可壓縮內容，保留原檔"};
+  const root=(text.match(/\/Root\s+(\d+)\s+(\d+)\s+R/)||[]).slice(1);
+  const info=(text.match(/\/Info\s+(\d+)\s+(\d+)\s+R/)||[]).slice(1);
+  if(!root.length)return {bytes:input,changed:false,note:"讀唔到 PDF 目錄，保留原檔"};
+  const parts=[],offsets=new Map();let pos=0;
+  const push=b=>{parts.push(b);pos+=b.length};
+  push(enc.encode("%PDF-1.5\n%\xE2\xE3\xCF\xD3\n"));
+  const nums=[...objs.keys()].filter(n=>!drop.has(n)).sort((a,b)=>a-b);
+  for(const n of nums){
+    const o=objs.get(n);offsets.set(n,pos);
+    if(o.stream){push(enc.encode(`${n} 0 obj\n${o.dict.trim()}\nstream\n`));push(o.stream);push(enc.encode("\nendstream\nendobj\n"))}
+    else push(enc.encode(`${n} 0 obj\n${o.dict.trim()}\nendobj\n`));
+  }
+  const maxNum=Math.max(...objs.keys()),xrefPos=pos;
+  let xref=`xref\n0 ${maxNum+1}\n0000000000 65535 f \n`;
+  for(let n=1;n<=maxNum;n++)xref+=offsets.has(n)?String(offsets.get(n)).padStart(10,"0")+" 00000 n \n":"0000000000 65535 f \n";
+  xref+=`trailer\n<< /Size ${maxNum+1} /Root ${root[0]} ${root[1]} R${info.length?` /Info ${info[0]} ${info[1]} R`:""} >>\nstartxref\n${xrefPos}\n%%EOF\n`;
+  push(enc.encode(xref));
+  const out=new Uint8Array(pos);let p=0;for(const part of parts){out.set(part,p);p+=part.length}
+  if(out.length>=input.length)return {bytes:input,changed:false,note:"壓完冇細到，保留原檔"};
+  return {bytes:out,changed:true,note:notes.join("、")};
+}
+// store-only ZIP
+const crcTable=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+function crc32(b){let c=0xFFFFFFFF;for(let i=0;i<b.length;i++)c=crcTable[(c^b[i])&255]^(c>>>8);return (c^0xFFFFFFFF)>>>0}
+function makeZip(files){
+  const parts=[],central=[];let pos=0;
+  const u16=v=>[v&255,(v>>8)&255],u32=v=>[v&255,(v>>8)&255,(v>>16)&255,(v>>24)&255];
+  for(const f of files){
+    const name=enc.encode(f.name),crc=crc32(f.bytes);
+    const local=new Uint8Array([0x50,0x4B,3,4,...u16(20),...u16(0x800),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(f.bytes.length),...u32(f.bytes.length),...u16(name.length),...u16(0)]);
+    parts.push(local,name,f.bytes);
+    central.push(new Uint8Array([0x50,0x4B,1,2,...u16(20),...u16(20),...u16(0x800),...u16(0),...u16(0),...u16(0),...u32(crc),...u32(f.bytes.length),...u32(f.bytes.length),...u16(name.length),...u16(0),...u16(0),...u16(0),...u16(0),...u32(0),...u32(pos)]),name);
+    pos+=local.length+name.length+f.bytes.length;
+  }
+  const cdSize=central.reduce((a,b)=>a+b.length,0);
+  const end=new Uint8Array([0x50,0x4B,5,6,...u16(0),...u16(0),...u16(files.length),...u16(files.length),...u32(cdSize),...u32(pos),...u16(0)]);
+  const all=[...parts,...central,end],out=new Uint8Array(all.reduce((a,b)=>a+b.length,0));
+  let p=0;for(const part of all){out.set(part,p);p+=part.length}return out;
+}
+async function unzip(bytes){
+  const dv=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
+  let eocd=-1;
+  for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--){if(dv.getUint32(i,true)===0x06054b50){eocd=i;break}}
+  if(eocd<0)throw new Error("讀唔到 ZIP 結構");
+  const count=dv.getUint16(eocd+10,true);let p=dv.getUint32(eocd+16,true);
+  const files=[],dec=new TextDecoder();
+  for(let n=0;n<count;n++){
+    if(dv.getUint32(p,true)!==0x02014b50)break;
+    const method=dv.getUint16(p+10,true),compSize=dv.getUint32(p+20,true);
+    const nameLen=dv.getUint16(p+28,true),extraLen=dv.getUint16(p+30,true),commentLen=dv.getUint16(p+32,true);
+    const localOff=dv.getUint32(p+42,true);
+    const name=dec.decode(bytes.subarray(p+46,p+46+nameLen));
+    p+=46+nameLen+extraLen+commentLen;
+    if(name.endsWith("/"))continue;
+    const lNameLen=dv.getUint16(localOff+26,true),lExtraLen=dv.getUint16(localOff+28,true);
+    const dataStart=localOff+30+lNameLen+lExtraLen;
+    const comp=bytes.subarray(dataStart,dataStart+compSize);
+    let data;
+    if(method===0)data=new Uint8Array(comp);
+    else if(method===8){
+      const ds=new DecompressionStream("deflate-raw");
+      data=new Uint8Array(await new Response(new Blob([comp]).stream().pipeThrough(ds)).arrayBuffer());
+    }else throw new Error("ZIP 入面有唔支援嘅壓縮方式："+name);
+    files.push({name,bytes:data});
+  }
+  return files;
+}
+if(typeof module!=="undefined")module.exports={compressPdf,makeZip,unzip};
+</script>
+<script>
+const drop=document.getElementById("drop"),fileInput=document.getElementById("file"),list=document.getElementById("list"),zipBtn=document.getElementById("zip"),clearBtn=document.getElementById("clear");
+const previewWrap=document.getElementById("previewWrap"),preview=document.getElementById("preview"),previewTitle=document.getElementById("previewTitle");
+let rawItems=[],results=[],previewUrl=null,processing=false;
+const kb=n=>n>=1048576?(n/1048576).toFixed(2)+"MB":(n/1024).toFixed(0)+"KB";
+function download(name,bytes,type){const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([bytes],{type}));a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),4000)}
+function showPreview(name,bytes){
+  if(previewUrl)URL.revokeObjectURL(previewUrl);
+  previewUrl=URL.createObjectURL(new Blob([bytes],{type:"application/pdf"}));
+  preview.src=previewUrl;previewTitle.textContent="預覽（壓縮後）："+name;
+  previewWrap.style.display="block";previewWrap.scrollIntoView({behavior:"smooth"});
+}
+async function expandAll(files){
+  const items=[];
+  async function expand(name,bytes,depth){
+    if(/\.zip$/i.test(name)&&depth<6){
+      try{for(const it of await unzip(bytes))await expand(it.name,it.bytes,depth+1);}
+      catch(e){items.push({name,bytes,error:"解唔開："+e.message});}
+    }else items.push({name,bytes});
+  }
+  for(const f of files)await expand(f.name,new Uint8Array(await f.arrayBuffer()),0);
+  return items;
+}
+async function processAll(){
+  if(!rawItems.length||processing)return;
+  processing=true;results=[];list.innerHTML="";zipBtn.disabled=true;
+  const scale=parseFloat(document.querySelector('input[name="scale"]:checked').value);
+  for(const f of rawItems){
+    const row=document.createElement("div");row.className="row";row.textContent=f.name+" 處理緊…";list.appendChild(row);
+    if(f.error){row.innerHTML="";row.textContent=f.name+" "+f.error;continue;}
+    if(!/\.pdf$/i.test(f.name)){
+      results.push({name:f.name,bytes:f.bytes});
+      row.textContent=f.name+"（唔係 PDF，原樣保留喺 ZIP 入面）";continue;
+    }
+    try{
+      const r=await compressPdf(f.bytes,scale);
+      results.push({name:f.name,bytes:r.bytes});
+      const pct=Math.round((1-r.bytes.length/f.bytes.length)*100);
+      row.innerHTML="";
+      const title=document.createElement("div");title.textContent=f.name;row.appendChild(title);
+      const detail=document.createElement("div");
+      detail.innerHTML=r.changed?`<span class="ok">${kb(f.bytes.length)} → ${kb(r.bytes.length)}（細咗 ${pct}%）</span> ${r.note}`:`<span class="warn">${kb(f.bytes.length)}，${r.note}</span>`;
+      row.appendChild(detail);
+      const pv=document.createElement("button");pv.textContent="👁 預覽";pv.style.background="#4b5b6a";
+      pv.onclick=()=>showPreview(f.name,r.bytes);row.appendChild(pv);
+      const btn=document.createElement("button");btn.textContent="⬇ 下載呢份";
+      btn.onclick=()=>download(f.name.split("/").pop(),r.bytes,"application/pdf");row.appendChild(btn);
+    }catch(e){row.textContent=f.name+" 處理失敗，保留原檔："+e.message;results.push({name:f.name,bytes:f.bytes});}
+  }
+  zipBtn.disabled=!results.length;processing=false;
+}
+async function handle(files){
+  rawItems=await expandAll(files);
+  clearBtn.disabled=false;
+  await processAll();
+}
+document.querySelectorAll('input[name="scale"]').forEach(r=>r.addEventListener("change",processAll));
+clearBtn.onclick=()=>{
+  rawItems=[];results=[];list.innerHTML="";fileInput.value="";
+  zipBtn.disabled=true;clearBtn.disabled=true;
+  previewWrap.style.display="none";preview.src="about:blank";
+  if(previewUrl){URL.revokeObjectURL(previewUrl);previewUrl=null;}
+};
+drop.onclick=()=>fileInput.click();
+fileInput.onchange=()=>handle([...fileInput.files]);
+["dragenter","dragover"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.add("over")}));
+["dragleave","drop"].forEach(ev=>drop.addEventListener(ev,e=>{e.preventDefault();drop.classList.remove("over")}));
+drop.addEventListener("drop",e=>handle([...e.dataTransfer.files].filter(f=>/\.(pdf|zip)$/i.test(f.name))));
+zipBtn.onclick=()=>download("壓縮後文件.zip",makeZip(results),"application/zip");
+</script></body></html>
